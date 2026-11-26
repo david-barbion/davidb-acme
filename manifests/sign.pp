@@ -30,6 +30,7 @@ $organization = 'dummy',
 $acme_dir = '/var/www/letsencrypt/.well-known/acme-challenge/',
 $renew_days_before = undef,
 $commonname = $title,
+$keysize = '4096'
 ) {
 
   include "acme::ca"
@@ -37,6 +38,7 @@ $commonname = $title,
   ssl_pkey { "$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_private_keys_dir/${title}.key":
     ensure  => present,
     require => File["$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_private_keys_dir"],
+    size    => $keysize,
   }
 
   file { "$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.cnf":
@@ -55,24 +57,35 @@ $commonname = $title,
 
   # this will remove the crt if the csr has changed
   exec { "remove ${title}.crt":
-    command     => "rm -f '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.crt'",
+    command     => "rm -f '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.crt' '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.chain.crt'",
     refreshonly => true,
+    path        => ['/bin', '/sbin', '/usr/bin', '/usr/sbin'],
+    before      => Exec["sign ${title}"],
   }
 
   if $renew_days_before {
     exec { "remove expired ${title}.crt":
       command => "rm -f '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.csr'",
-      onlyif  => "bash /usr/bin/cert-expiry.sh \"$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.crt\" ${renew_days_before}",
+      onlyif  => "bash /usr/bin/cert-expiry.sh \"$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.chain.crt\" ${renew_days_before}",
+      path    => ['/bin', '/sbin', '/usr/bin', '/usr/sbin'],
       before  => X509_request["$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.csr"],
       require => File["/usr/bin/cert-expiry.sh"],
     }
   }
 
   exec { "sign ${title}":
-    command => "python /usr/bin/acme_tiny.py  --account-key '${letsencrypt_dir}/accounts/${account_key}' --csr '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.csr' --acme-dir '${acme_dir}' | cat $letsencrypt_dir/ca.pem > '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.crt'",
+    command => "python /usr/bin/acme_tiny.py  --account-key '${letsencrypt_dir}/accounts/${account_key}' --csr '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.csr' --acme-dir '${acme_dir}' > '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.chain.crt'",
     path    => ['/bin', '/sbin', '/usr/bin', '/usr/sbin'],
-    creates => "$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.crt",
+    creates => "$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.chain.crt",
     require => [File["$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir"],
                 X509_request["$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.csr"]],
+#  }->
+#  exec { "generate chain ${title}":
+#    command => "cat '$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.crt' '$letsencrypt_dir/ca.pem' >'$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.chain.crt'",
+#    path    => ['/bin', '/sbin', '/usr/bin', '/usr/sbin'],
+#    creates => "$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir/${title}.chain.crt",
+#    require => [File["$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_certs_dir"],
+#                File["$letsencrypt_dir/ca.pem"],
+#                X509_request["$letsencrypt_dir/$letsencrypt_acme_dir/$letsencrypt_requests_dir/${title}.csr"]],
   }
 }
